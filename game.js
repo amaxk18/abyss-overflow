@@ -1510,10 +1510,32 @@ function expandBag(){let c=expandCost();if(save.bagLimit>=500||save.gold<c)retur
 function setupGearUI(){const opts=(el,arr)=>{el.innerHTML='';for(let [v,t] of arr){let o=document.createElement('option');o.value=v;o.textContent=t;el.append(o)}};opts($('filterSlot'),[['all','すべて'],...Object.entries(slotNames)]);opts($('filterRarity'),[['all','すべて'],...rarities.map((r,i)=>[i,r[0]])]);opts($('salvageRarity'),rarities.map((r,i)=>[i,r[0]+'以下']));for(let id of ['filterSlot','filterRarity','filterType','sortItems','salvageRarity','rarityMin'])$(id).onchange=renderInv;$('gearSearch').oninput=renderInv;$('resetGearFilters').onclick=()=>{for(const id of ['filterSlot','filterRarity','filterType'])$(id).value='all';$('gearSearch').value='';$('rarityMin').checked=false;$('sortItems').value='power';renderInv()};$('expandBag').onclick=expandBag;renderGearCatalog()}
 function renderGearCatalog(){const c=save.gearCollection||{uniques:[],setParts:[]};$('gearCatalog').innerHTML='<p class="small">追加効果の攻撃力・最大HPは装備効果内で加算。装備の基本性能・固有攻撃倍率・セット段階倍率は乗算。防御85%・会心率95%上限。装備由来の撃破回復は合計1%超から逓減し最大3%に近づきます。HP再生の追加割合は毎秒最大3%。</p><p><b>収集記録</b>ユニーク '+c.uniques.length+' / '+uniques.length+'　セット部位 '+c.setParts.length+' / '+(sets.length*8)+'<br>回収済みの記録は分解しても残ります。</p>'+Object.entries(bases).map(([k,v])=>'<p><b>'+slotNames[k]+' ('+v.length+')</b>'+v.join(' / ')+'</p>').join('')+'<p><b>追加効果'+affixes.length+'種</b>'+affixFamilies.map(f=>f[1]+'：'+f[2].join('・')).join('<br>')+'</p><p><b>セット'+sets.length+'種（各8部位）</b>'+sets.map(n=>n+' ['+c.setParts.filter(k=>k.startsWith(n+'|')).length+'/8]：'+setBonusText(n)).join('<br>')+'</p><p><b>試練限定装備</b>'+Object.entries(TRIAL_GEAR).map(([k,v])=>(c.setParts.includes(TRIAL_SET+'|'+k)?'✓ ':'○ ')+v[0]+'（'+slotNames[k]+'）：'+v[1]).join('<br>')+'</p><p><b>ユニーク'+uniques.length+'種</b>'+uniques.map(u=>(c.uniques.includes(u.id)?'✓ ':'○ ')+u.name+'（'+slotNames[u.slot]+'） '+uniqueText(u)).join('<br>')+'</p>'}
 
-function buyMeta(k){if(run||saveBlocked||!META_DEFS[k])return false;let lv=save.meta[k],c=metaCost(lv);if(lv>=metaCap(k)||save.souls<c.souls||save.gold<c.gold)return false;save.souls-=c.souls;save.gold-=c.gold;save.meta[k]++;save.asc.spent.souls+=c.souls;save.asc.spent.gold+=c.gold;if(!persist()){save.souls+=c.souls;save.gold+=c.gold;save.meta[k]--;save.asc.spent.souls-=c.souls;save.asc.spent.gold-=c.gold;return false;}renderMeta();return true;}
+function metaPurchasePlan(k,count=1){
+ if(!Object.hasOwn(META_DEFS,k)||![1,10].includes(count))return null;
+ const lv=save.meta[k],n=Math.max(0,Math.min(count,metaCap(k)-lv));let souls=0,gold=0;
+ for(let i=0;i<n;i++){const c=metaCost(lv+i);souls+=c.souls;gold+=c.gold;}
+ return {lv,count:n,souls,gold};
+}
+function canBuyMeta(q){return !!(q&&q.count>0&&!run&&!saveBlocked&&!hasEndlessSuspend()&&save.souls>=q.souls&&save.gold>=q.gold);}
+function buyMeta(k,count=1){
+ const q=metaPurchasePlan(k,count);if(!canBuyMeta(q))return false;
+ const prev={souls:save.souls,gold:save.gold,spent:{...save.asc.spent}};
+ save.souls-=q.souls;save.gold-=q.gold;save.meta[k]=q.lv+q.count;save.asc.spent.souls+=q.souls;save.asc.spent.gold+=q.gold;
+ if(!persist()){save.souls=prev.souls;save.gold=prev.gold;save.meta[k]=q.lv;save.asc.spent=prev.spent;return false;}
+ renderMeta();return true;
+}
 function metaGoalPlan(){let levels={...save.meta},souls=0,gold=0,total=metaTotal();while(total<50){let k=Object.keys(META_DEFS).filter(k=>levels[k]<metaCap(k)).sort((a,b)=>levels[a]-levels[b])[0];if(!k)break;let c=metaCost(levels[k]++);souls+=c.souls;gold+=c.gold;total++}return {levels,souls,gold,total}}
 function buyMetaGoal(){if(run||saveBlocked||metaTotal()>=50)return false;let q=metaGoalPlan();if(q.total<50||save.souls<q.souls||save.gold<q.gold)return false;let prev={meta:save.meta,souls:save.souls,gold:save.gold,spent:{...save.asc.spent}};save.meta=q.levels;save.souls-=q.souls;save.gold-=q.gold;save.asc.spent.souls+=q.souls;save.asc.spent.gold+=q.gold;if(!persist()){save.meta=prev.meta;save.souls=prev.souls;save.gold=prev.gold;save.asc.spent=prev.spent;return false}renderMeta();return true}
-function renderMeta(){$('soulCount').textContent=fmt(save.souls)+' / G '+fmt(save.gold)+' / 強化合計 Lv.'+metaTotal()+'（転生条件50）';$('metaCards').replaceChildren();if(metaTotal()<50){let q=metaGoalPlan(),el=document.createElement('div');el.className='item';el.innerHTML='<b>転生準備：合計Lv.50まで一括強化</b>低レベルの項目から均等に強化（通常価格）';action(el,'魂 '+fmt(q.souls)+' / '+fmt(q.gold)+' G',async()=>{if(await confirmGame('合計Lv.50まで一括強化しますか？'))buyMetaGoal()},saveBlocked||save.souls<q.souls||save.gold<q.gold);$('metaCards').append(el)}for(let [k,[name,desc]] of Object.entries(META_DEFS)){let lv=save.meta[k],cap=metaCap(k),c=metaCost(lv),el=document.createElement('div');el.className='item';el.innerHTML=`<b>${name} Lv.${lv}/${cap}</b>${desc} / Lv`;action(el,lv>=cap?'最大':`強化：魂 ${fmt(c.souls)} + ${fmt(c.gold)} G`,()=>buyMeta(k),lv>=cap||save.souls<c.souls||save.gold<c.gold||saveBlocked);$('metaCards').append(el)}}
+function renderMeta(){$('soulCount').textContent=fmt(save.souls)+' / G '+fmt(save.gold)+' / 強化合計 Lv.'+metaTotal()+'（転生条件50）';$('metaCards').replaceChildren();if(metaTotal()<50){let q=metaGoalPlan(),el=document.createElement('div');el.className='item';el.innerHTML='<b>転生準備：合計Lv.50まで一括強化</b>低レベルの項目から均等に強化（通常価格）';action(el,'魂 '+fmt(q.souls)+' / '+fmt(q.gold)+' G',async()=>{if(await confirmGame('合計Lv.50まで一括強化しますか？'))buyMetaGoal()},saveBlocked||save.souls<q.souls||save.gold<q.gold);$('metaCards').append(el)}for(let [k,[name,desc]] of Object.entries(META_DEFS)){
+ const lv=save.meta[k],cap=metaCap(k),el=document.createElement('div');el.className='item';el.innerHTML=`<b>${name} Lv.${lv}/${cap}</b>${desc} / Lv`;
+ const buttons=document.createElement('div');buttons.className='metaPurchase';
+ for(const count of (cap-lv>1?[1,10]:[1])){
+  const q=metaPurchasePlan(k,count);
+  action(buttons,q.count?`＋${q.count}：魂 ${fmt(q.souls)} / ${fmt(q.gold)} G`:'最大',()=>buyMeta(k,count),!canBuyMeta(q));
+ }
+ el.append(buttons);$('metaCards').append(el);
+}}
+
 // Five chapters: first-visit scenes, a separate tutorial and a spoiler-safe archive.
 function normalizeStory(raw){const o=raw&&typeof raw==='object'?raw:{};return {tutorial:['done','skipped'].includes(o.tutorial)?o.tutorial:'new',seen:[...new Set((Array.isArray(o.seen)?o.seen:[]).filter(k=>typeof k==='string'&&/^[0-4]:(intro|mid|boss|phase2|clear)$/.test(k)))]};}
 const STORY_CHAPTERS=[
